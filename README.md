@@ -30,7 +30,7 @@ REST Collecto is an app that helps you create and manage [Cribl REST Collector](
    - **OpenAPI Spec** — paste or fetch a spec to use the guided wizard.
    - **AI Builder** — describe what you want to collect and let the LLM do the work.
 
-If you plan to use the AI Builder, go to **Settings** first and configure your AI provider (Anthropic, AWS Bedrock, or Google Gemini) — see [AI Provider Setup](#ai-provider-setup) below.
+If you plan to use the AI Builder, go to **Settings** first and configure your AI provider (Anthropic, AWS Bedrock, OpenAI, Google Gemini, or Mistral) — see [AI Provider Setup](#ai-provider-setup) below.
 
 ---
 
@@ -76,13 +76,15 @@ Inspect the generated `SavedJob` JSON, then:
 
 ## AI Provider Setup
 
-The AI Builder supports three LLM providers. Go to **Settings**, pick a provider, enter its credentials, and choose a model.
+The AI Builder supports five LLM providers. Go to **Settings**, pick a provider, enter its credentials, and choose a model.
 
 | Provider | Credentials needed | Get a key |
 |---|---|---|
 | **Anthropic** | API key | [console.anthropic.com](https://console.anthropic.com/settings/keys) |
 | **AWS Bedrock** | Region, Access Key ID, Secret Access Key | AWS IAM |
+| **OpenAI** | API key | [platform.openai.com](https://platform.openai.com/api-keys) |
 | **Google Gemini** | API key | [aistudio.google.com](https://aistudio.google.com/apikey) |
+| **Mistral** | API key | [console.mistral.ai](https://console.mistral.ai/api-keys) |
 
 Each provider stores its own credentials and its own model choice, so you can switch between them without re-entering anything.
 
@@ -96,7 +98,7 @@ AWS Bedrock is the one exception: each request has to be SigV4-signed, which hap
 
 Each provider ships with a short curated list, but model IDs change faster than a packaged app does. Two escape hatches:
 
-- **Refresh from provider** — lists the models your credentials can actually reach (Anthropic and Gemini).
+- **Refresh from provider** — lists the models your credentials can actually reach (Anthropic, OpenAI, Gemini, and Mistral).
 - **Custom…** — type any model ID directly.
 
 ### AWS Bedrock notes
@@ -104,6 +106,12 @@ Each provider ships with a short curated list, but model IDs change faster than 
 **Supported regions:** `us-east-1`, `us-west-2`, `eu-west-1`, `eu-central-1`, `ap-northeast-1`, `ap-southeast-1`, `ap-southeast-2`
 
 The IAM user or role must have the `bedrock:InvokeModelWithResponseStream` permission.
+
+### Not supported: Azure AI and Copilot
+
+**Azure OpenAI / AI Foundry** endpoints are per-resource (`<your-resource>.openai.azure.com`), and the Cribl platform only proxies external domains declared in `proxies.yml` **at install time**. No single declaration works across tenants, so every user would have to edit `proxies.yml` and repackage the app before Azure would work at all — too much friction to ship.
+
+**GitHub Copilot** and **Microsoft 365 Copilot** have no general-purpose chat-completions API that accepts a plain API key; Copilot's API is scoped to Copilot-integrated editors. Use OpenAI directly instead — it serves the same models.
 
 ---
 
