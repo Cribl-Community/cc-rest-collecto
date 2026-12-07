@@ -86,6 +86,8 @@ export interface ProviderDef {
   /** Curated starting points. Users can always type an ID, and `canListModels` providers can refresh from the API. */
   models: ModelOption[];
   defaultModel: string;
+  /** Model IDs the provider no longer serves; a stored one falls back to `defaultModel`. */
+  retiredModels?: string[];
   /** Label shown above the model input. */
   modelLabel: string;
   fields: ProviderField[];
@@ -106,11 +108,14 @@ export const PROVIDERS: ProviderDef[] = [
     id: 'anthropic',
     label: 'Anthropic',
     models: [
-      { id: 'claude-sonnet-4-5', label: 'Claude Sonnet 4.5 (Recommended)' },
-      { id: 'claude-opus-4-5', label: 'Claude Opus 4.5 (Most capable)' },
-      { id: 'claude-haiku-3-5', label: 'Claude Haiku 3.5 (Fastest)' },
+      { id: 'claude-opus-5-5', label: 'Claude Opus 5.5 (Recommended)' },
+      { id: 'claude-fable-5-2', label: 'Claude Fable 5.2' },
+      { id: 'claude-sonnet-5-5', label: 'Claude Sonnet 5.5 (Faster)' },
+      { id: 'claude-haiku-5-5', label: 'Claude Haiku 5.5 (Fastest)' },
     ],
-    defaultModel: 'claude-sonnet-4-5',
+    defaultModel: 'claude-opus-5-5',
+    // Former defaults the Claude API no longer serves.
+    retiredModels: ['claude-sonnet-4-5', 'claude-haiku-3-5'],
     modelLabel: 'Claude Model',
     // Legacy key names — preserved so existing installs keep their saved key.
     sentinelKey: 'anthropicApiKeySet',
@@ -127,12 +132,13 @@ export const PROVIDERS: ProviderDef[] = [
     id: 'bedrock',
     label: 'AWS Bedrock',
     models: [
-      { id: 'us.anthropic.claude-opus-4-6-v1', label: 'Claude Opus 4.6 (Bedrock)' },
-      { id: 'us.anthropic.claude-sonnet-4-6', label: 'Claude Sonnet 4.6 (Bedrock)' },
-      { id: 'us.anthropic.claude-sonnet-4-5-20250929-v1:0', label: 'Claude Sonnet 4.5 (Bedrock)' },
-      { id: 'us.anthropic.claude-haiku-4-5-20251001-v1:0', label: 'Claude Haiku 4.5 (Bedrock)' },
+      // `global.` inference profiles route from any region in the selector below.
+      { id: 'global.anthropic.claude-opus-5-5', label: 'Claude Opus 5.5 (Recommended)' },
+      { id: 'global.anthropic.claude-fable-5-2', label: 'Claude Fable 5.2' },
+      { id: 'global.anthropic.claude-sonnet-5-5', label: 'Claude Sonnet 5.5 (Faster)' },
+      { id: 'global.anthropic.claude-haiku-5-5', label: 'Claude Haiku 5.5 (Fastest)' },
     ],
-    defaultModel: 'us.anthropic.claude-sonnet-4-6',
+    defaultModel: 'global.anthropic.claude-opus-5-5',
     modelLabel: 'Bedrock Model',
     sentinelKey: 'bedrockCredsSet',
     modelKey: 'bedrockModel',
@@ -310,12 +316,15 @@ export async function getStoredModel(id: AIProvider): Promise<string> {
   const def = providerDef(id);
   const text = await kvGet(def.modelKey);
   // Normalize: early versions stored this value JSON-encoded ("claude-sonnet-4-5").
+  let stored = text;
   try {
     const parsed = JSON.parse(text);
-    return typeof parsed === 'string' && parsed ? parsed : def.defaultModel;
+    stored = typeof parsed === 'string' ? parsed : '';
   } catch {
-    return text || def.defaultModel;
+    // plain string
   }
+  if (!stored || def.retiredModels?.includes(stored)) return def.defaultModel;
+  return stored;
 }
 
 export async function saveModel(id: AIProvider, model: string): Promise<void> {
