@@ -2,7 +2,7 @@ import { useState, useRef, useEffect } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { useWizard } from '../context/WizardContext';
 import {
-  getStoredModel, getStoredProvider, getProviderCreds, isProviderConfigured, providerDef,
+  DEFAULT_PROVIDER, getStoredModel, getStoredProvider, getProviderCreds, isProviderConfigured, providerDef,
   type AIProvider, type ProviderCreds,
 } from '../utils/settings';
 import { streamChat } from '../utils/aiStream';
@@ -312,7 +312,7 @@ export function ChatPage() {
   const [streaming, setStreaming] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [apiKeyOk, setApiKeyOk] = useState<boolean | null>(null);
-  const [model, setModel] = useState('claude-sonnet-4-5');
+  const [model, setModel] = useState(providerDef(DEFAULT_PROVIDER).defaultModel);
   const [provider, setProvider] = useState<AIProvider>('anthropic');
   const [creds, setCreds] = useState<ProviderCreds>({});
   const [saveStatus, setSaveStatus] = useState<'idle' | 'saving' | 'saved' | 'error'>('idle');

@@ -2,9 +2,21 @@ import { useState, useRef, type DragEvent, type ChangeEvent } from 'react';
 import { useNavigate, useSearchParams } from 'react-router-dom';
 import { useWizard } from '../context/WizardContext';
 import { parseSpec } from '../utils/parseSpec';
+import { fetchSpecViaLLM } from '../utils/llmFetchSpec';
+import { getStoredProvider, providerDef } from '../utils/settings';
 import type { ParsedSpec } from '../context/WizardContext';
 
 type StartMode = 'choose' | 'spec';
+
+/**
+ * Turn a GitHub file page (`github.com/<owner>/<repo>/blob/<ref>/<path>`) into
+ * its raw URL. raw.githubusercontent.com is declared in proxies.yml, so it
+ * loads directly instead of through the AI provider.
+ */
+function toRawGitHubUrl(u: string): string {
+  const m = u.match(/^https?:\/\/github\.com\/([^/]+)\/([^/]+)\/blob\/(.+)$/);
+  return m ? `https://raw.githubusercontent.com/${m[1]}/${m[2]}/${m[3]}` : u;
+}
 
 type LoadSource = { kind: 'file'; name: string; size: number } | { kind: 'url'; url: string };
 
@@ -23,6 +35,8 @@ export function SpecInputPage() {
   const [url, setUrl] = useState('');
   const [urlError, setUrlError] = useState<string | null>(null);
   const [fetching, setFetching] = useState(false);
+  // Provider label while the AI provider is fetching the spec (direct fetch failed)
+  const [fetchVia, setFetchVia] = useState<string | null>(null);
 
   // file / url loaded state (avoids putting huge text in textarea)
   const [loadedSource, setLoadedSource] = useState<LoadSource | null>(null);
@@ -78,36 +92,50 @@ export function SpecInputPage() {
 
   // ── URL fetch ─────────────────────────────────────────────────────────────
 
+  /**
+   * Fetch through the Cribl proxy. Resolves to null when the request itself
+   * fails (network error or non-OK status), which is what a host missing from
+   * `proxies.yml` looks like.
+   */
+  async function fetchDirect(target: string): Promise<string | null> {
+    // In dev mode (no Cribl platform proxy) route through the Vite dev server
+    // to avoid CORS issues. In production Cribl auto-proxies external fetch() calls.
+    const fetchUrl = import.meta.env.DEV
+      ? `/spec-proxy?url=${encodeURIComponent(target)}`
+      : target;
+    try {
+      const resp = await fetch(fetchUrl);
+      return resp.ok ? await resp.text() : null;
+    } catch {
+      return null;
+    }
+  }
+
   async function handleFetchUrl() {
-    const trimmed = url.trim();
+    const trimmed = toRawGitHubUrl(url.trim());
     if (!trimmed) { setUrlError('Please enter a URL.'); return; }
     setUrlError(null);
     setLoadedError(null);
     setLoadedSource(null);
     setFetching(true);
+    setFetchVia(null);
     try {
-      // In dev mode (no Cribl platform proxy) route through the Vite dev server
-      // to avoid CORS issues. In production Cribl auto-proxies external fetch() calls.
-      const fetchUrl = import.meta.env.DEV
-        ? `/spec-proxy?url=${encodeURIComponent(trimmed)}`
-        : trimmed;
-
-      const resp = await fetch(fetchUrl);
-      if (!resp.ok) throw new Error(`HTTP ${resp.status} ${resp.statusText}`);
-      const text = await resp.text();
+      let text = await fetchDirect(trimmed);
+      if (text === null) {
+        // The proxy only reaches hosts declared in proxies.yml. Fall back to
+        // the AI provider, which fetches from its own servers.
+        setFetchVia(providerDef(await getStoredProvider()).label);
+        text = await fetchSpecViaLLM(trimmed);
+      }
       const parsed = parseSpec(text);
       setRawSpec('');
       setLoadedSource({ kind: 'url', url: trimmed });
       applyParsed(parsed);
     } catch (err) {
-      const msg = (err as Error).message;
-      if (msg.includes('Failed to fetch') || msg.includes('NetworkError')) {
-        setUrlError(`Could not fetch URL. Try downloading the file and uploading it instead.`);
-      } else {
-        setUrlError(msg);
-      }
+      setUrlError((err as Error).message);
     } finally {
       setFetching(false);
+      setFetchVia(null);
     }
   }
 
@@ -214,10 +242,15 @@ export function SpecInputPage() {
             disabled={fetching || !url.trim()}
           >
             {fetching ? (
-              <><span className="spinner" aria-hidden="true" /> Fetching…</>
+              <><span className="spinner" aria-hidden="true" /> {fetchVia ? `Fetching via ${fetchVia}…` : 'Fetching…'}</>
             ) : 'Fetch'}
           </button>
         </div>
+        {fetchVia && (
+          <p className="form-hint">
+            This host isn't on the app's allowed list, so {fetchVia} is fetching the spec. This can take a minute.
+          </p>
+        )}
         {urlError && <p className="page-error">{urlError}</p>}
         <div className="example-urls">
           {EXAMPLE_URLS.map(ex => (

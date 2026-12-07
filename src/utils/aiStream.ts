@@ -3,7 +3,10 @@ import { providerDef, type AIProvider, type ProviderCreds } from './settings';
 
 export type ChatChunk =
   | { type: 'text'; text: string }
-  | { type: 'done' }
+  /** `truncated`: the reply hit the output token limit. */
+  | { type: 'done'; truncated?: boolean }
+  /** A server-side URL fetch completed (only when `fetchUrls` is set). */
+  | { type: 'fetched'; ok: boolean; detail?: string }
   | { type: 'error'; error: string };
 
 export interface AiMessage {
@@ -18,6 +21,19 @@ export interface StreamArgs {
   system: string;
   creds: ProviderCreds;
   signal?: AbortSignal;
+  /** Let the model fetch URLs from the provider's own servers. See `canFetchUrls`. */
+  fetchUrls?: boolean;
+  /** Output token cap, for providers that take one. */
+  maxTokens?: number;
+}
+
+/**
+ * Providers that can fetch a URL server-side: Anthropic (`web_fetch`) and
+ * Gemini (`url_context`). The fetch happens outside the Cribl proxy, so it
+ * reaches hosts that `proxies.yml` does not declare.
+ */
+export function canFetchUrls(provider: AIProvider): boolean {
+  return provider === 'anthropic' || provider === 'gemini';
 }
 
 /**
@@ -70,10 +86,13 @@ async function* streamAnthropic(args: StreamArgs): AsyncGenerator<ChatChunk> {
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({
       model: args.model,
-      max_tokens: 8192,
+      max_tokens: args.maxTokens ?? 8192,
       stream: true,
       system: args.system,
       messages: args.messages,
+      ...(args.fetchUrls && {
+        tools: [{ type: 'web_fetch_20250910', name: 'web_fetch', max_uses: 1 }],
+      }),
     }),
     signal: args.signal,
   });
@@ -83,6 +102,8 @@ async function* streamAnthropic(args: StreamArgs): AsyncGenerator<ChatChunk> {
     return;
   }
 
+  let truncated = false;
+
   for await (const line of sseLines(resp.body)) {
     if (!line.startsWith('data:')) continue;
     const data = line.slice(5).trim();
@@ -90,11 +111,19 @@ async function* streamAnthropic(args: StreamArgs): AsyncGenerator<ChatChunk> {
     try {
       const evt = JSON.parse(data) as {
         type: string;
-        delta?: { type?: string; text?: string };
+        delta?: { type?: string; text?: string; stop_reason?: string };
+        content_block?: { type?: string; content?: { type?: string; error_code?: string } };
         error?: { message?: string };
       };
       if (evt.type === 'content_block_delta' && evt.delta?.type === 'text_delta') {
         yield { type: 'text', text: evt.delta.text ?? '' };
+      } else if (evt.type === 'content_block_start' && evt.content_block?.type === 'web_fetch_tool_result') {
+        const result = evt.content_block.content;
+        yield result?.type === 'web_fetch_tool_error'
+          ? { type: 'fetched', ok: false, detail: result.error_code }
+          : { type: 'fetched', ok: true };
+      } else if (evt.type === 'message_delta' && evt.delta?.stop_reason === 'max_tokens') {
+        truncated = true;
       } else if (evt.type === 'error') {
         yield { type: 'error', error: `Anthropic stream error: ${evt.error?.message ?? 'unknown'}` };
         return;
@@ -104,7 +133,7 @@ async function* streamAnthropic(args: StreamArgs): AsyncGenerator<ChatChunk> {
     }
   }
 
-  yield { type: 'done' };
+  yield { type: 'done', truncated };
 }
 
 // ── OpenAI-compatible (OpenAI, Mistral) ───────────────────────────────────────
@@ -199,6 +228,8 @@ async function* streamGemini(args: StreamArgs): AsyncGenerator<ChatChunk> {
         role: m.role === 'assistant' ? 'model' : 'user',
         parts: [{ text: m.content }],
       })),
+      ...(args.fetchUrls && { tools: [{ url_context: {} }] }),
+      ...(args.maxTokens && { generationConfig: { maxOutputTokens: args.maxTokens } }),
     }),
     signal: args.signal,
   });
@@ -218,7 +249,11 @@ async function* streamGemini(args: StreamArgs): AsyncGenerator<ChatChunk> {
     if (!data || data === '[DONE]') continue;
     try {
       const evt = JSON.parse(data) as {
-        candidates?: Array<{ content?: { parts?: Array<{ text?: string }> }; finishReason?: string }>;
+        candidates?: Array<{
+          content?: { parts?: Array<{ text?: string }> };
+          finishReason?: string;
+          urlContextMetadata?: { urlMetadata?: Array<{ urlRetrievalStatus?: string }> };
+        }>;
         promptFeedback?: { blockReason?: string };
         error?: { message?: string };
       };
@@ -229,6 +264,12 @@ async function* streamGemini(args: StreamArgs): AsyncGenerator<ChatChunk> {
       if (evt.promptFeedback?.blockReason) blockReason = evt.promptFeedback.blockReason;
       const candidate = evt.candidates?.[0];
       if (candidate?.finishReason) finishReason = candidate.finishReason;
+      for (const meta of candidate?.urlContextMetadata?.urlMetadata ?? []) {
+        const status = meta.urlRetrievalStatus ?? '';
+        yield status === 'URL_RETRIEVAL_STATUS_SUCCESS'
+          ? { type: 'fetched', ok: true }
+          : { type: 'fetched', ok: false, detail: status.replace('URL_RETRIEVAL_STATUS_', '') || undefined };
+      }
       for (const part of candidate?.content?.parts ?? []) {
         if (part.text) {
           gotText = true;
@@ -255,7 +296,7 @@ async function* streamGemini(args: StreamArgs): AsyncGenerator<ChatChunk> {
     return;
   }
 
-  yield { type: 'done' };
+  yield { type: 'done', truncated: finishReason === 'MAX_TOKENS' };
 }
 
 // ── Dispatcher ────────────────────────────────────────────────────────────────

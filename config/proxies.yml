@@ -47,6 +47,15 @@ api.mistral.ai:
       - content-type
       - accept
 
+# ── GitHub (OpenAPI specs) ────────────────────────────────────────────────────
+# Lets "From URL" load GitHub-hosted specs directly. Other spec hosts are
+# fetched by the AI provider instead (see src/utils/llmFetchSpec.ts).
+raw.githubusercontent.com:
+  timeout: 60000
+  headers:
+    allowlist:
+      - accept
+
 # ── Google Gemini ─────────────────────────────────────────────────────────────
 # Covers both `/v1beta/models` (list) and
 # `/v1beta/models/{model}:streamGenerateContent` (chat).

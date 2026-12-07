@@ -40,6 +40,11 @@ If you plan to use the AI Builder, go to **Settings** first and configure your A
 
 Paste a raw OpenAPI spec (JSON or YAML) directly into the text area, or provide a URL pointing to one (e.g. `https://petstore3.swagger.io/api/v3/openapi.json`). Large specs are supported.
 
+**Loading from a URL.** The Cribl platform only lets the app reach hosts declared in `config/proxies.yml`:
+
+- **GitHub** (`raw.githubusercontent.com`) is declared, so those specs load directly and exactly. A `github.com/.../blob/...` link is converted to its raw URL automatically.
+- **Any other host** is fetched by your configured AI provider from its own servers. This needs **Anthropic** or **Google Gemini** as the provider. The AI returns a trimmed spec with just the servers, paths, operations and parameters the wizard uses. Very large specs can't be returned this way: download them and upload the file instead.
+
 ### Step 2 — Select Endpoint
 
 Browse the parsed list of API operations and pick the one you want to collect from. Operations are grouped by tag and show the HTTP method and path.
