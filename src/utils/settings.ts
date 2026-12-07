@@ -52,7 +52,7 @@ async function kvDelete(path: string): Promise<void> {
 }
 
 // ── AI Provider registry ──────────────────────────────────────────────────────
-export type AIProvider = 'anthropic' | 'bedrock' | 'gemini';
+export type AIProvider = 'anthropic' | 'bedrock' | 'openai' | 'gemini' | 'mistral';
 
 /** One credential input for a provider, rendered generically by the Settings page. */
 export interface ProviderField {
@@ -158,6 +158,28 @@ export const PROVIDERS: ProviderDef[] = [
     ],
   },
   {
+    id: 'openai',
+    label: 'OpenAI',
+    models: [
+      { id: 'gpt-5', label: 'GPT-5 (Recommended)' },
+      { id: 'gpt-5.1', label: 'GPT-5.1 (Latest)' },
+      { id: 'gpt-5-mini', label: 'GPT-5 mini (Faster)' },
+      { id: 'gpt-4.1', label: 'GPT-4.1' },
+      { id: 'gpt-4o', label: 'GPT-4o' },
+    ],
+    defaultModel: 'gpt-5',
+    modelLabel: 'OpenAI Model',
+    sentinelKey: 'openaiApiKeySet',
+    modelKey: 'openaiModel',
+    credsTitle: 'OpenAI API Key',
+    canListModels: true,
+    keyDocsUrl: 'https://platform.openai.com/api-keys',
+    keyDocsLabel: 'Get a key ↗',
+    fields: [
+      { key: 'openaiApiKey', label: 'API Key', secret: true, placeholder: 'sk-…' },
+    ],
+  },
+  {
     id: 'gemini',
     label: 'Google Gemini',
     models: [
@@ -176,6 +198,27 @@ export const PROVIDERS: ProviderDef[] = [
     keyDocsLabel: 'Get a key ↗',
     fields: [
       { key: 'geminiApiKey', label: 'API Key', secret: true, placeholder: 'AIza…' },
+    ],
+  },
+  {
+    id: 'mistral',
+    label: 'Mistral',
+    models: [
+      { id: 'mistral-large-latest', label: 'Mistral Large (Recommended)' },
+      { id: 'mistral-medium-latest', label: 'Mistral Medium' },
+      { id: 'mistral-small-latest', label: 'Mistral Small (Faster)' },
+      { id: 'codestral-latest', label: 'Codestral' },
+    ],
+    defaultModel: 'mistral-large-latest',
+    modelLabel: 'Mistral Model',
+    sentinelKey: 'mistralApiKeySet',
+    modelKey: 'mistralModel',
+    credsTitle: 'Mistral API Key',
+    canListModels: true,
+    keyDocsUrl: 'https://console.mistral.ai/api-keys',
+    keyDocsLabel: 'Get a key ↗',
+    fields: [
+      { key: 'mistralApiKey', label: 'API Key', secret: true, placeholder: '…' },
     ],
   },
 ];

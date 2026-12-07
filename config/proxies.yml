@@ -19,6 +19,34 @@ api.anthropic.com:
       - content-type
       - accept
 
+# ── OpenAI ────────────────────────────────────────────────────────────────────
+api.openai.com:
+  timeout: 120000
+  paths:
+    allowlist:
+      - /v1/chat/completions
+      - /v1/models
+  headers:
+    inject:
+      Authorization: "'Bearer ' + kv.openaiApiKey"
+    allowlist:
+      - content-type
+      - accept
+
+# ── Mistral ───────────────────────────────────────────────────────────────────
+api.mistral.ai:
+  timeout: 120000
+  paths:
+    allowlist:
+      - /v1/chat/completions
+      - /v1/models
+  headers:
+    inject:
+      Authorization: "'Bearer ' + kv.mistralApiKey"
+    allowlist:
+      - content-type
+      - accept
+
 # ── Google Gemini ─────────────────────────────────────────────────────────────
 # Covers both `/v1beta/models` (list) and
 # `/v1beta/models/{model}:streamGenerateContent` (chat).

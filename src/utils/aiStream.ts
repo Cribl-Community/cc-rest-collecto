@@ -107,6 +107,78 @@ async function* streamAnthropic(args: StreamArgs): AsyncGenerator<ChatChunk> {
   yield { type: 'done' };
 }
 
+// ── OpenAI-compatible (OpenAI, Mistral) ───────────────────────────────────────
+
+/**
+ * Stream a `chat/completions` endpoint.
+ *
+ * No token cap is sent: the parameter name differs across these APIs
+ * (`max_tokens` vs `max_completion_tokens`) and every one of them defaults to
+ * the model's own limit, so omitting it is both simpler and more portable.
+ */
+async function* streamOpenAICompatible(
+  endpoint: string,
+  label: string,
+  args: StreamArgs,
+): AsyncGenerator<ChatChunk> {
+  const resp = await fetch(endpoint, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({
+      model: args.model,
+      stream: true,
+      messages: [{ role: 'system', content: args.system }, ...args.messages],
+    }),
+    signal: args.signal,
+  });
+
+  if (!resp.ok || !resp.body) {
+    yield { type: 'error', error: await errorMessage(resp, label) };
+    return;
+  }
+
+  let gotText = false;
+  let finishReason: string | undefined;
+
+  for await (const line of sseLines(resp.body)) {
+    if (!line.startsWith('data:')) continue;
+    const data = line.slice(5).trim();
+    if (!data) continue;
+    if (data === '[DONE]') break;
+    try {
+      const evt = JSON.parse(data) as {
+        choices?: Array<{ delta?: { content?: string | null }; finish_reason?: string | null }>;
+        error?: { message?: string };
+      };
+      if (evt.error?.message) {
+        yield { type: 'error', error: `${label} stream error: ${evt.error.message}` };
+        return;
+      }
+      const choice = evt.choices?.[0];
+      if (choice?.finish_reason) finishReason = choice.finish_reason;
+      const text = choice?.delta?.content;
+      if (text) {
+        gotText = true;
+        yield { type: 'text', text };
+      }
+    } catch {
+      // skip malformed events
+    }
+  }
+
+  // Surface a filtered or empty reply instead of leaving a blank assistant turn.
+  if (finishReason === 'content_filter') {
+    yield { type: 'error', error: `${label} blocked the response (content_filter).` };
+    return;
+  }
+  if (!gotText) {
+    yield { type: 'error', error: `${label} returned an empty response.` };
+    return;
+  }
+
+  yield { type: 'done' };
+}
+
 // ── Google Gemini ─────────────────────────────────────────────────────────────
 
 /** Finish reasons that mean the model completed normally. */
@@ -213,6 +285,14 @@ export async function* streamChat(args: StreamArgs): AsyncGenerator<ChatChunk> {
       );
       return;
 
+    case 'openai':
+      yield* streamOpenAICompatible('https://api.openai.com/v1/chat/completions', 'OpenAI', args);
+      return;
+
+    case 'mistral':
+      yield* streamOpenAICompatible('https://api.mistral.ai/v1/chat/completions', 'Mistral', args);
+      return;
+
     case 'gemini':
       yield* streamGemini(args);
       return;
@@ -235,9 +315,10 @@ export async function fetchModels(provider: AIProvider): Promise<string[]> {
   }
 
   const url =
-    provider === 'anthropic'
-      ? 'https://api.anthropic.com/v1/models?limit=100'
-      : 'https://generativelanguage.googleapis.com/v1beta/models?pageSize=200';
+    provider === 'anthropic' ? 'https://api.anthropic.com/v1/models?limit=100'
+    : provider === 'openai' ? 'https://api.openai.com/v1/models'
+    : provider === 'mistral' ? 'https://api.mistral.ai/v1/models'
+    : 'https://generativelanguage.googleapis.com/v1beta/models?pageSize=200';
 
   const resp = await fetch(url);
   if (!resp.ok) throw new Error(await errorMessage(resp, def.label));
@@ -257,6 +338,17 @@ export async function fetchModels(provider: AIProvider): Promise<string[]> {
 
   return (json.data ?? [])
     .map(m => m.id ?? '')
-    .filter(Boolean)
+    .filter(id => id && isChatModel(id))
     .sort();
+}
+
+/**
+ * Drop models that cannot serve a chat completion.
+ *
+ * OpenAI and Mistral both return their whole catalogue — embeddings, audio,
+ * image and OCR models included. Blocking known non-chat families is safer than
+ * allowlisting chat ones, which would hide future model names.
+ */
+function isChatModel(id: string): boolean {
+  return !/embed|whisper|tts|audio|dall-e|image|moderation|realtime|transcribe|ocr|rerank|davinci|babbage/i.test(id);
 }
